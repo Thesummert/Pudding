@@ -480,7 +480,7 @@ pub fn rename_entry(path: &str, name: &str) -> Result<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn is_gvfs_smb_path(path: &Path, gvfs_root: &Path) -> bool {
+fn is_gvfs_no_chmod_path(path: &Path, gvfs_root: &Path) -> bool {
     path.strip_prefix(gvfs_root)
         .ok()
         .and_then(|relative| relative.components().next())
@@ -489,6 +489,7 @@ fn is_gvfs_smb_path(path: &Path, gvfs_root: &Path) -> bool {
                 .as_os_str()
                 .to_string_lossy()
                 .starts_with("smb-share:")
+                || component.as_os_str().to_string_lossy().starts_with("mtp:")
         })
 }
 
@@ -509,6 +510,14 @@ fn is_cifs_mount(path: &Path) -> bool {
 }
 
 fn preserve_copy_permissions(destination: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if let Some(home) = dirs::home_dir() {
+        let root = home.join("Library/CloudStorage");
+        let root = fs::canonicalize(&root).unwrap_or(root);
+        if destination.starts_with(root) {
+            return false;
+        }
+    }
     #[cfg(target_os = "linux")]
     {
         if is_cifs_mount(destination) {
@@ -517,7 +526,7 @@ fn preserve_copy_permissions(destination: &Path) -> bool {
         if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
             let root = PathBuf::from(runtime).join("gvfs");
             let root = fs::canonicalize(&root).unwrap_or(root);
-            if is_gvfs_smb_path(destination, &root) {
+            if is_gvfs_no_chmod_path(destination, &root) {
                 return false;
             }
         }
@@ -591,7 +600,7 @@ fn copy_entry(source: &Path, destination: &Path, progress: &mut dyn FnMut(u64)) 
             let _ = fs::remove_file(destination);
             return Err(io_error("无法复制", source, error));
         }
-        // SMB mounts do not reliably support chmod; use the server's permissions there.
+        // File providers, GVfs and SMB mounts may not support chmod.
         if preserve_copy_permissions(destination) {
             if let Err(error) = fs::set_permissions(destination, metadata.permissions()) {
                 drop(output);
@@ -1317,17 +1326,21 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn recognizes_only_smb_mounts_under_the_gvfs_root() {
+    fn recognizes_gvfs_mounts_without_chmod_support() {
         let root = Path::new("/run/user/1000/gvfs");
-        assert!(is_gvfs_smb_path(
+        assert!(is_gvfs_no_chmod_path(
             Path::new("/run/user/1000/gvfs/smb-share:server=host,share=files/folder/file"),
             root
         ));
-        assert!(!is_gvfs_smb_path(
+        assert!(!is_gvfs_no_chmod_path(
             Path::new("/run/user/1000/gvfs/sftp:host=host/file"),
             root
         ));
-        assert!(!is_gvfs_smb_path(
+        assert!(is_gvfs_no_chmod_path(
+            Path::new("/run/user/1000/gvfs/mtp:host=%5Busb%3A001%2C002%5D/file"),
+            root
+        ));
+        assert!(!is_gvfs_no_chmod_path(
             Path::new("/run/user/1000/gvfs-other/smb-share:server=host/file"),
             root
         ));

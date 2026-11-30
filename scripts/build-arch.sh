@@ -65,7 +65,7 @@ pkgrel=1
 pkgdesc='轻巧、有序的跨平台文件管理器'
 arch=('x86_64' 'aarch64')
 license=('GPL-3.0-or-later')
-depends=('gtk3' 'webkit2gtk-4.1' 'openssl' 'xdotool' 'gvfs-smb')
+depends=('gtk3' 'webkit2gtk-4.1' 'openssl' 'xdotool' 'gvfs-smb' 'gvfs-mtp')
 source=('pudding' 'pudding.desktop' 'pudding.png')
 sha256sums=('SKIP' 'SKIP' 'SKIP')
 package() {

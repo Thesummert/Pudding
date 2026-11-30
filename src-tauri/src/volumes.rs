@@ -73,7 +73,44 @@ fn list_macos() -> Result<Vec<Volume>, String> {
         };
         volumes.push(volume(&path, &name, ejectable));
     }
+    if let Some(home) = dirs::home_dir() {
+        for provider in cloud_storage_volumes(&home.join("Library/CloudStorage")) {
+            if !volumes
+                .iter()
+                .any(|existing| existing.path == provider.path)
+            {
+                volumes.push(provider);
+            }
+        }
+    }
     Ok(volumes)
+}
+
+// File Provider locations are directories, not mounted volumes, so they do not
+// appear in NSFileManager's mounted volume enumeration.
+#[cfg(target_os = "macos")]
+fn cloud_storage_volumes(root: &Path) -> Vec<Volume> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut volumes = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let (Some(path), Some(name)) =
+            (path.to_str(), entry.file_name().to_str().map(str::to_owned))
+        else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        volumes.push(volume(path, &name, false));
+    }
+    volumes.sort_by(|a, b| a.name.cmp(&b.name));
+    volumes
 }
 
 #[cfg(target_os = "macos")]
@@ -113,13 +150,53 @@ pub fn list() -> Result<Vec<Volume>, String> {
             }
         }
     }
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+        result.extend(mtp_volumes(&Path::new(&runtime).join("gvfs")));
+    }
     Ok(result)
 }
 
 #[cfg(target_os = "linux")]
+fn mtp_volumes(root: &Path) -> Vec<Volume> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for entry in entries.flatten() {
+        let filename = entry.file_name();
+        let Some(filename) = filename.to_str() else {
+            continue;
+        };
+        let Some(host) = filename
+            .strip_prefix("mtp:host=")
+            .filter(|host| !host.is_empty())
+        else {
+            continue;
+        };
+        let Some(path) = entry.path().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let host = percent_encoding::percent_decode_str(host).decode_utf8_lossy();
+        result.push(volume(&path, &format!("MTP 设备 ({host})"), true));
+    }
+    result.sort_by(|a, b| a.path.cmp(&b.path));
+    result
+}
+
+#[cfg(target_os = "linux")]
 fn eject_checked(path: &str) -> Result<(), String> {
+    let mtp_uri = Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("mtp:host="))
+        .map(|host| {
+            format!(
+                "mtp://{}/",
+                percent_encoding::percent_decode_str(host).decode_utf8_lossy()
+            )
+        });
     let output = std::process::Command::new("gio")
-        .args(["mount", "--unmount", path])
+        .args(["mount", "--unmount", mtp_uri.as_deref().unwrap_or(path)])
         .output()
         .map_err(|e| format!("无法运行系统卸载工具：{e}"))?;
     if output.status.success() {
@@ -324,6 +401,31 @@ pub fn mount(_device: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finds_file_provider_locations_without_offering_eject() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("Phone")).unwrap();
+        std::fs::create_dir(root.path().join(".hidden")).unwrap();
+        std::fs::write(root.path().join("file"), "").unwrap();
+        let found = cloud_storage_volumes(root.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].name, "Phone");
+        assert!(!found[0].ejectable);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lists_only_mtp_gvfs_mounts() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("mtp:host=%5Busb%3A001%2C002%5D")).unwrap();
+        std::fs::create_dir(root.path().join("smb-share:server=host,share=files")).unwrap();
+        let volumes = mtp_volumes(root.path());
+        assert_eq!(volumes.len(), 1);
+        assert_eq!(volumes[0].name, "MTP 设备 ([usb:001,002])");
+        assert!(volumes[0].ejectable);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]
