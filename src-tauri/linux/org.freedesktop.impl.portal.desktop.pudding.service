@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.freedesktop.impl.portal.desktop.pudding
+Exec=/usr/bin/pudding --file-chooser-portal

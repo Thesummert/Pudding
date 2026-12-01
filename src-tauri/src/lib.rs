@@ -1,4 +1,6 @@
 mod clipboard;
+#[cfg(target_os = "linux")]
+pub mod file_chooser;
 mod file_manager;
 mod filesystem;
 mod open_requests;

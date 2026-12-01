@@ -101,6 +101,16 @@ npm run build:arch -- --skip-install
 
 脚本默认运行 `npm ci`，Tauri 会执行前端检查和构建，Rust 使用锁定依赖。Linux 脚本产物位于 Cargo target 目录下的 `release/bundle/`；可通过 `--bundles` 选择 `deb`、`rpm`、`appimage` 或逗号分隔的组合。打包格式还可能需要相应发行版的打包工具。Arch 脚本使用 makepkg 生成 pacman 包，位于 `release/bundle/pacman/`，可用 `sudo pacman -U 路径/包名.pkg.tar.zst` 安装。包扩展名取决于 makepkg 的压缩配置。
 
+### 在 Linux 中使用 Pudding 选择文件或文件夹
+
+安装新版 Pudding 的 deb、rpm 或 pacman 包，并安装 `xdg-desktop-portal`。启用后，通过桌面门户请求文件对话框的应用（例如使用门户的应用按 Ctrl+O 时）会打开 Pudding 的独立选择窗口。窗口支持打开文件、选择文件夹、多选、文件类型筛选及保存。应用若自行显示选择对话框，桌面门户无法替换它。
+
+1. 找到当前桌面使用的 `portals.conf` 或 `<桌面名>-portals.conf`（例如 `kde-portals.conf`）。如果只在 `/usr/share/xdg-desktop-portal/` 下有对应配置，先将它复制到 `~/.config/xdg-desktop-portal/`，保留原有 `[preferred]` 配置，以便其他门户继续使用各自的后端。若设置了 `XDG_CONFIG_HOME`，使用该目录代替 `~/.config`。配置文件的优先级见 [XDG Desktop Portal 文档](https://flatpak.github.io/xdg-desktop-portal/docs/portals.conf.html)。
+2. 在用户配置的 `[preferred]` 节中添加或修改 `org.freedesktop.impl.portal.FileChooser=pudding`。
+3. 执行 `systemctl --user restart xdg-desktop-portal.service`，或退出桌面会话后重新登录，再试一次 Ctrl+O。恢复时还原该项原值并重启服务。如果新增了用户配置副本，也可以移除副本以恢复桌面默认配置。
+
+AppImage 或自行构建的可执行文件需要另行安装 [门户描述文件](src-tauri/linux/pudding.portal) 到 `/usr/share/xdg-desktop-portal/portals/`，将 [D-Bus 服务文件](src-tauri/linux/org.freedesktop.impl.portal.desktop.pudding.service) 安装到系统或用户的数据目录 `dbus-1/services/`，并把文件中的 `Exec` 改为选择器可执行文件的绝对路径，保留 `--file-chooser-portal` 参数。
+
 ### macOS 构建脚本
 
 在 Mac 上执行以下命令，脚本会检查 Node.js、Rust 和 macOS SDK，运行 `npm ci`，再构建当前架构的 Release `.app` 和 `.dmg`。前端检查与打包由 Tauri 自动执行，Rust 构建使用 `--locked`。

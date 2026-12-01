@@ -48,6 +48,8 @@ work_dir=$(mktemp -d)
 trap 'rm -rf -- "$work_dir"' EXIT
 install -m 755 "$target_directory/release/pudding" "$work_dir/pudding"
 install -m 644 src-tauri/icons/128x128.png "$work_dir/pudding.png"
+install -m 644 src-tauri/linux/pudding.portal "$work_dir/pudding.portal"
+install -m 644 src-tauri/linux/org.freedesktop.impl.portal.desktop.pudding.service "$work_dir/"
 cat > "$work_dir/pudding.desktop" <<'DESKTOP'
 [Desktop Entry]
 Type=Application
@@ -66,13 +68,18 @@ pkgdesc='轻巧、有序的跨平台文件管理器'
 arch=('x86_64' 'aarch64')
 license=('GPL-3.0-or-later')
 depends=('gtk3' 'webkit2gtk-4.1' 'openssl' 'xdotool' 'gvfs-smb' 'gvfs-mtp')
-source=('pudding' 'pudding.desktop' 'pudding.png')
-sha256sums=('SKIP' 'SKIP' 'SKIP')
+optdepends=('xdg-desktop-portal: use Pudding as the system file chooser')
+source=('pudding' 'pudding.desktop' 'pudding.png' 'pudding.portal' 'org.freedesktop.impl.portal.desktop.pudding.service')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 package() {
   install -Dm755 "$srcdir/pudding" "$pkgdir/usr/bin/pudding"
   install -Dm644 "$srcdir/pudding.desktop" "$pkgdir/usr/share/applications/pudding.desktop"
   install -Dm644 "$srcdir/pudding.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/pudding.png"
+  install -Dm644 "$srcdir/pudding.portal" "$pkgdir/usr/share/xdg-desktop-portal/portals/pudding.portal"
+  install -Dm644 "$srcdir/org.freedesktop.impl.portal.desktop.pudding.service" "$pkgdir/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.pudding.service"
 }
 PKGBUILD
-(cd "$work_dir" && PKGDEST="$package_dir" makepkg --force --noconfirm)
+# The binary is already built; runtime dependencies are recorded in PKGBUILD
+# and will be resolved by pacman when the package is installed.
+(trap - ERR; cd "$work_dir" && PKGDEST="$package_dir" makepkg --force --noconfirm --nodeps)
 printf '\n构建完成，安装包位于：%s\n' "$package_dir"
