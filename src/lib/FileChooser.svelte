@@ -1,8 +1,10 @@
 <script lang="ts">
   import { invoke } from '@tauri-apps/api/core';
-  import { ArrowUp, Eye, EyeOff, File, Folder, LoaderCircle } from '@lucide/svelte';
+  import { ArrowDown, ArrowUp, Eye, EyeOff, File, Folder, LoaderCircle } from '@lucide/svelte';
+  import type { SortKey } from './types';
+  import { formatDate, formatSize } from './files';
 
-  type Entry = { name: string; location: string; isDir: boolean };
+  type Entry = { name: string; location: string; isDir: boolean; size: number | null; modified: number | null };
   type Listing = { location: string; displayPath: string; parent: string | null; entries: Entry[] };
   type Options = {
     title: string;
@@ -27,6 +29,32 @@
   let selected = $state<string[]>([]);
   let anchor: string | undefined;
   let hidden = $state(false);
+  let sort = $state<SortKey>('name');
+  let descending = $state(false);
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  function entryType(entry: Entry) {
+    if (entry.isDir) return '文件夹';
+    const dot = entry.name.lastIndexOf('.');
+    return dot > 0 && dot < entry.name.length - 1 ? `${entry.name.slice(dot + 1).toUpperCase()} 文件` : '文件';
+  }
+  function setSort(key: SortKey) {
+    if (sort === key) descending = !descending;
+    else { sort = key; descending = key === 'modified'; }
+  }
+  let sortedEntries = $derived.by(() => [...(listing?.entries ?? [])].sort((a, b) => {
+    if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+    if (sort === 'modified' || sort === 'size') {
+      const av = a[sort], bv = b[sort];
+      if (av === null && bv !== null) return 1;
+      if (av !== null && bv === null) return -1;
+    }
+    let order = sort === 'modified' ? (a.modified ?? 0) - (b.modified ?? 0)
+      : sort === 'size' ? (a.size ?? 0) - (b.size ?? 0)
+      : sort === 'type' ? collator.compare(entryType(a), entryType(b))
+      : collator.compare(a.name, b.name);
+    order ||= collator.compare(a.name, b.name);
+    return descending ? -order : order;
+  }));
   let readOnly = $state(false);
   let loading = $state(true);
   let submitting = $state(false);
@@ -90,7 +118,7 @@
   function select(entry: Entry, event: MouseEvent) {
     if (options?.mode === 'saveFile' && !entry.isDir) filename = entry.name;
     const selectable = (item: Entry) => options?.mode === 'files' ? !item.isDir : item.isDir;
-    const items = listing?.entries ?? [];
+    const items = sortedEntries;
     if (options?.multiple && event.shiftKey && anchor && selectable(entry)) {
       const first = items.findIndex((item) => item.location === anchor);
       const last = items.indexOf(entry);
@@ -215,20 +243,30 @@
           {#if hidden}<Eye size={18} />{:else}<EyeOff size={18} />{/if}
         </button>
       </div>
+      <div class="chooser-table">
+        <div class="chooser-header">
+          {#each [['name', '名称'], ['modified', '修改时间'], ['type', '类型'], ['size', '大小']] as [key, label]}
+            <button type="button" aria-label={`${label}排序${sort === key ? (descending ? '，当前降序' : '，当前升序') : ''}`} onclick={() => setSort(key as SortKey)}>
+              {label}{#if sort === key}{#if descending}<ArrowDown size={13} />{:else}<ArrowUp size={13} />{/if}{/if}
+            </button>
+          {/each}
+        </div>
       <div class="chooser-entries" bind:this={selectionList} aria-label="文件列表" aria-busy={loading}>
         {#if loading}
           <div class="chooser-empty"><LoaderCircle size={18} class="spin" />正在读取…</div>
         {:else if listing?.entries.length}
-          {#each listing.entries as entry (entry.location)}
+          {#each sortedEntries as entry (entry.location)}
             <button class:selected={selected.includes(entry.location)} aria-pressed={selected.includes(entry.location)}
               title={entry.name} onclick={(event) => select(entry, event)} ondblclick={() => activate(entry)}
               onkeydown={(event) => entryKey(event, entry)}>
-              {#if entry.isDir}<Folder size={18} />{:else}<File size={18} />{/if}<span>{entry.name}</span>
+              <span class="entry-name">{#if entry.isDir}<Folder size={18} />{:else}<File size={18} />{/if}<span>{entry.name}</span></span>
+              <span>{formatDate(entry.modified)}</span><span>{entryType(entry)}</span><span>{entry.isDir || entry.size === null ? '—' : formatSize(entry.size)}</span>
             </button>
           {/each}
         {:else if listing}
           <div class="chooser-empty">没有可显示的项目</div>
         {/if}
+      </div>
       </div>
     </section>
   </div>
@@ -281,7 +319,7 @@
   .request-app { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chooser-body { display: grid; grid-template-columns: 126px minmax(0, 1fr); flex: 1; min-height: 0; gap: 14px; }
   nav { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow: auto; }
-  nav button, .chooser-entries button { display: flex; align-items: center; gap: 9px; text-align: left; padding: 8px 10px; border-radius: 6px; }
+  nav button { display: flex; align-items: center; gap: 9px; text-align: left; padding: 8px 10px; border-radius: 6px; }
   nav button:hover, .chooser-entries button:hover { background: var(--inset); }
   nav button.current, .chooser-entries button.selected { background: var(--inset); color: var(--heading); box-shadow: inset 0 0 0 1px var(--accent); }
   .chooser-browser { display: flex; flex-direction: column; gap: 8px; min-height: 0; min-width: 0; }
@@ -289,9 +327,16 @@
   .chooser-address { flex: 1; min-width: 0; }
   .chooser-address input, .chooser-name input { width: 100%; }
   input:not([type="checkbox"]), select { padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--inset); color: var(--heading); }
-  .chooser-entries { flex: 1; overflow: auto; border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px; }
-  .chooser-entries button { width: 100%; }
-  .chooser-entries button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chooser-table { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--line-strong); border-radius: 8px; }
+  .chooser-header, .chooser-entries button { display: grid; grid-template-columns: minmax(180px, 1fr) 150px 105px 80px; align-items: center; gap: 8px; min-width: 550px; }
+  .chooser-header { position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--line-strong); color: var(--secondary); }
+  .chooser-header button { display: flex; align-items: center; gap: 4px; text-align: left; padding: 8px 10px; }
+  .chooser-header button:hover { color: var(--accent); }
+  .chooser-entries { padding: 5px; }
+  .chooser-entries button { width: 100%; text-align: left; padding: 8px 5px; border-radius: 6px; }
+  .chooser-entries button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry-name { display: flex; align-items: center; gap: 9px; }
+  .entry-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chooser-entries button :global(svg) { flex-shrink: 0; color: var(--accent); }
   .chooser-empty { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 24px; color: var(--muted); }
   .field-error { margin: 0; overflow-wrap: anywhere; }

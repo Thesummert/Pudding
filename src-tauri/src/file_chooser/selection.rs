@@ -7,6 +7,7 @@ use std::{
     fs,
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Component, Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 use url::Url;
 use zbus::zvariant::{OwnedValue, Value};
@@ -95,6 +96,8 @@ struct Entry {
     name: String,
     location: String,
     is_dir: bool,
+    size: Option<u64>,
+    modified: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -279,10 +282,16 @@ impl Chooser {
                 {
                     return None;
                 }
+                let metadata = fs::metadata(&path).ok();
                 Some(Entry {
                     name: name(&path),
                     location: uri(&path).ok()?,
                     is_dir,
+                    size: metadata.as_ref().map(|value| value.len()),
+                    modified: metadata
+                        .and_then(|value| value.modified().ok())
+                        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+                        .map(|value| value.as_secs()),
                 })
             })
             .collect();
