@@ -1,4 +1,5 @@
 use serde::Serialize;
+#[cfg(not(windows))]
 use std::path::Path;
 
 #[derive(Clone, Serialize)]

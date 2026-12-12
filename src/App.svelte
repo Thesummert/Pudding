@@ -262,6 +262,27 @@
     shortcuts = { ...shortcuts, [recordingShortcut]: value };
     saveShortcuts(); recordingShortcut = null; shortcutError = '';
   }
+  let sftpDialog: HTMLDialogElement;
+  let sftpAddress = $state('');
+  let sftpUsername = $state('');
+  let sftpPassword = $state('');
+  let sftpError = $state('');
+  let sftpConnecting = $state(false);
+  type SftpHistoryEntry = { address: string; username: string; password: string };
+  function loadSftpHistory(): SftpHistoryEntry[] {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem('pudding.sftpHistory') || '[]');
+      return Array.isArray(saved) ? saved.filter((entry): entry is SftpHistoryEntry =>
+        !!entry && typeof entry.address === 'string' && typeof entry.username === 'string' && typeof entry.password === 'string'
+      ).slice(0, 10) : [];
+    } catch { return []; }
+  }
+  let sftpHistory = $state<SftpHistoryEntry[]>(loadSftpHistory());
+  function saveSftpHistory(entries: SftpHistoryEntry[]) {
+    sftpHistory = entries;
+    try { localStorage.setItem('pudding.sftpHistory', JSON.stringify(entries)); }
+    catch { notify('无法保存 SFTP 历史记录。', true); }
+  }
   let smbDialog: HTMLDialogElement;
   let smbAddress = $state('');
   let smbUsername = $state('');
@@ -607,6 +628,24 @@
       notify(`已推出「${root.name}」`);
     } catch (error) { notify(errorMessage(error), true); }
     finally { operating = false; }
+  }
+
+  async function connectSftp(event: SubmitEvent) {
+    event.preventDefault();
+    if (sftpConnecting) return;
+    sftpConnecting = true;
+    sftpError = '';
+    try {
+      const address = sftpAddress.trim();
+      const username = sftpUsername.trim();
+      const password = sftpPassword;
+      const path = await api.connectSftp(address, username, password);
+      saveSftpHistory([{ address, username, password }, ...sftpHistory.filter((entry) => entry.address !== address || entry.username !== username)].slice(0, 10));
+      sftpDialog.close();
+      await refreshVolumes();
+      await navigate(path);
+    } catch (error) { sftpError = errorMessage(error); }
+    finally { sftpConnecting = false; }
   }
 
   async function connectSmb(event: SubmitEvent) {
@@ -1201,6 +1240,7 @@
             <button title={`${volume.device} · ${volume.filesystem} · 点击挂载`} aria-label={`挂载 ${volume.name}`} onclick={() => mountVolume(volume)} disabled={busy}><HardDrive size={18} strokeWidth={1.8} /><span>{volume.name}</span><span class="mount-label">挂载</span></button>
           {/each}
           {#if mountableError}<div class="mount-error" role="status" title={mountableError}>无法读取未挂载磁盘</div>{/if}
+          <button onclick={() => { sftpError = ''; sftpDialog.showModal(); }} disabled={!desktop || info?.platform !== 'linux'} title={!desktop ? '请在桌面版中连接 SFTP' : info?.platform !== 'linux' ? '当前仅 Linux 支持 SFTP 连接' : '连接 SFTP 服务器'}><Network size={18} strokeWidth={1.8} /><span>连接 SFTP 服务器</span></button>
           <button onclick={() => { smbError = ''; smbShares = null; smbDialog.showModal(); }} disabled={!desktop || !['macos', 'linux', 'windows'].includes(info?.platform ?? '')} title={!desktop ? '请在桌面版中连接 SMB' : !['macos', 'linux', 'windows'].includes(info?.platform ?? '') ? '当前系统不支持 SMB 连接' : '连接 SMB 共享'}><Network size={18} strokeWidth={1.8} /><span>连接 SMB 共享</span></button>
         </nav>
         <div class="sidebar-note"><span class="note-icon"><Folder size={19} strokeWidth={1.5} /></span><p>给每一份灵感<br />一个妥帖的位置。</p><span class="note-line"></span></div>
@@ -1411,6 +1451,20 @@
       {#if smbHistory.length}<div class="smb-history"><strong>最近连接</strong>{#each smbHistory as address}<div><button type="button" class="smb-history-address" onclick={() => { smbAddress = address; smbShares = null; smbError = ''; }} disabled={smbConnecting}>{address}</button><button type="button" class="icon-button compact" aria-label={`删除历史 ${address}`} title="删除记录" disabled={smbConnecting} onclick={() => { smbHistory = smbHistory.filter((item) => item !== address); try { localStorage.setItem('pudding.smbHistory', JSON.stringify(smbHistory)); } catch { /* Optional persistence. */ } }}><X size={14} /></button></div>{/each}</div>{/if}
       {#if smbError}<div class="smb-error" role="alert">{smbError}</div>{/if}
       <div class="modal-actions"><button type="button" class="button" onclick={() => smbDialog.close()} disabled={smbConnecting}>取消</button><button class="button primary" type="submit" disabled={smbConnecting}>{#if smbConnecting}<LoaderCircle size={16} class="spin" />{/if}连接</button></div>
+    </form>
+  </dialog>
+  <dialog class="modal smb-modal" bind:this={sftpDialog} aria-labelledby="sftp-title" onclose={() => { sftpPassword = ''; }} oncancel={(event) => { if (sftpConnecting) event.preventDefault(); }}>
+    <form onsubmit={connectSftp}>
+      <div class="modal-top"><span class="modal-icon"><Network size={24} /></span><button type="button" class="icon-button" title="关闭连接窗口" aria-label="关闭连接窗口" disabled={sftpConnecting} onclick={() => sftpDialog.close()}><X size={18} /></button></div>
+      <h2 id="sftp-title">连接 SFTP 服务器</h2>
+      <p>输入 SSH 服务器地址和账户。首次连接请先在终端通过 SSH 核验服务器指纹。</p>
+      <label class="smb-address">服务器地址<input type="text" bind:value={sftpAddress} placeholder="sftp://server:22/path" autocomplete="off" spellcheck="false" required disabled={sftpConnecting} /></label>
+      <label class="smb-address">用户名<input type="text" bind:value={sftpUsername} autocomplete="username" required disabled={sftpConnecting} /></label>
+      <label class="smb-address">密码<input type="password" bind:value={sftpPassword} autocomplete="off" disabled={sftpConnecting} /></label>
+      <p>成功连接后，地址、账号和密码会以明文保存在本机应用数据中。</p>
+      {#if sftpHistory.length}<div class="smb-history"><strong>最近连接</strong>{#each sftpHistory as entry}<div><button type="button" class="smb-history-address" disabled={sftpConnecting} onclick={() => { sftpAddress = entry.address; sftpUsername = entry.username; sftpPassword = entry.password; sftpError = ''; }}>{entry.username} · {entry.address}</button><button type="button" class="icon-button compact" aria-label={`删除 SFTP 历史 ${entry.username} ${entry.address}`} title="删除记录" disabled={sftpConnecting} onclick={() => saveSftpHistory(sftpHistory.filter((item) => item !== entry))}><X size={14} /></button></div>{/each}</div>{/if}
+      {#if sftpError}<div class="smb-error" role="alert">{sftpError}</div>{/if}
+      <div class="modal-actions"><button type="button" class="button" onclick={() => sftpDialog.close()} disabled={sftpConnecting}>取消</button><button class="button primary" type="submit" disabled={sftpConnecting}>{#if sftpConnecting}<LoaderCircle size={16} class="spin" />{/if}连接</button></div>
     </form>
   </dialog>
   <dialog class="modal settings-modal" bind:this={settingsDialog} aria-labelledby="settings-title" onclose={() => { settingsOpen = false; recordingShortcut = null; shortcutError = ''; }}>

@@ -45,6 +45,7 @@ export const api = {
   mountableVolumes: () => desktop ? invoke<MountableVolume[]>('list_mountable_volumes') : Promise.resolve([]),
   mountVolume: (device: string) => invoke<string>('mount_volume', { device }),
   ejectVolume: (path: string) => call<void>('eject_volume', { path }),
+  connectSftp: (address: string, username: string, password: string) => desktop ? invoke<string>('connect_sftp', { address, username, password }) : Promise.reject(new Error('浏览器演示无法连接 SFTP。')),
   connectSmb: (address: string, username: string, password: string) => desktop ? invoke<string[]>('connect_smb', { address, username, password }) : Promise.reject(new Error('浏览器演示无法连接 SMB 共享。')),
   listSmbShares: (address: string, username: string, password: string) => desktop ? invoke<string[]>('list_smb_shares', { address, username, password }) : Promise.reject(new Error('浏览器演示无法连接 SMB 共享。')),
   startupDirectory: () => desktop ? invoke<string | null>('startup_directory') : Promise.resolve(null),

@@ -8,6 +8,7 @@ mod open_with;
 mod rename;
 mod search;
 mod session;
+mod sftp;
 mod share;
 mod smb;
 mod sugar;
@@ -192,6 +193,15 @@ async fn connect_smb(
     password: String,
 ) -> Result<Vec<String>, String> {
     blocking(move || smb::connect(&address, &username, &password)).await
+}
+
+#[tauri::command]
+async fn connect_sftp(
+    address: String,
+    username: String,
+    password: String,
+) -> Result<String, String> {
+    blocking(move || sftp::connect(&address, &username, &password)).await
 }
 
 #[tauri::command]
@@ -508,6 +518,7 @@ pub fn run() {
             mount_volume,
             eject_volume,
             connect_smb,
+            connect_sftp,
             list_smb_shares,
             startup_directory,
             take_background_startup,

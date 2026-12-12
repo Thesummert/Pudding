@@ -93,7 +93,7 @@ pub fn show(window: &tauri::WebviewWindow, paths: Vec<String>) -> Result<(), Str
                         .map(|path| {
                             Ok(Some(
                                 StorageFile::GetFileFromPathAsync(&HSTRING::from(path))?
-                                    .get()?
+                                    .join()?
                                     .cast()?,
                             ))
                         })
